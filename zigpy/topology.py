@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from asyncio import timeout as asyncio_timeout
 import collections
 import itertools
 import logging
@@ -17,6 +18,7 @@ import zigpy.zdo.types as zdo_t
 
 LOGGER = logging.getLogger(__name__)
 REQUEST_DELAY = (1.0, 1.5)
+UNKNOWN_DEVICE_DISCOVERY_TIMEOUT = 10
 
 if typing.TYPE_CHECKING:
     import zigpy.application
@@ -248,5 +250,14 @@ class Topology(zigpy.util.ListenableMixin):
         # Try to discover any unknown devices
         for nwk in unknown_nwks:
             LOGGER.debug("Found unknown device nwk=%s", nwk)
-            await self._app._discover_unknown_device(nwk)
+
+            # One lookup that never completes must not stall the rest of the scan
+            try:
+                async with asyncio_timeout(UNKNOWN_DEVICE_DISCOVERY_TIMEOUT):
+                    await self._app._discover_unknown_device(nwk)
+            except Exception as e:  # noqa: BLE001
+                LOGGER.debug(
+                    "Failed to discover unknown device nwk=%s", nwk, exc_info=e
+                )
+
             await asyncio.sleep(random.uniform(*REQUEST_DELAY))

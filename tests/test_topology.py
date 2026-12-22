@@ -11,6 +11,7 @@ import zigpy.config as conf
 import zigpy.device
 from zigpy.device import GreenPowerDevice
 import zigpy.endpoint
+import zigpy.exceptions
 import zigpy.profiles
 import zigpy.topology
 import zigpy.types as t
@@ -345,6 +346,40 @@ async def test_discover_new_devices(
     assert len(discover_unknown_device.mock_calls) == 3
     assert mock.call(0xFF00) in discover_unknown_device.mock_calls
     assert mock.call(0xFF01) in discover_unknown_device.mock_calls
+    assert mock.call(0xFF02) in discover_unknown_device.mock_calls
+
+
+async def test_discover_new_devices_stuck_lookup(
+    topology, make_initialized_device
+) -> None:
+    """A lookup that never finishes or fails doesn't stop the other lookups."""
+    dev1 = make_initialized_device(topology._app)
+
+    async def discover(nwk):
+        if nwk == 0xFF00:
+            await asyncio.get_running_loop().create_future()
+        elif nwk == 0xFF01:
+            raise zigpy.exceptions.DeliveryError("Failed to send")
+
+    with (
+        mock.patch.object(
+            topology._app, "_discover_unknown_device", side_effect=discover
+        ) as discover_unknown_device,
+        mock.patch("zigpy.topology.UNKNOWN_DEVICE_DISCOVERY_TIMEOUT", new=0.1),
+    ):
+        async with asyncio.timeout(1):
+            await topology._find_unknown_devices(
+                neighbors={
+                    dev1.ieee: [
+                        make_neighbor(ieee=make_ieee(0xAA), nwk=0xFF00),
+                        make_neighbor(ieee=make_ieee(0xBB), nwk=0xFF01),
+                        make_neighbor(ieee=make_ieee(0xCC), nwk=0xFF02),
+                    ],
+                },
+                routes={},
+            )
+
+    assert len(discover_unknown_device.mock_calls) == 3
     assert mock.call(0xFF02) in discover_unknown_device.mock_calls
 
 
